@@ -3,7 +3,11 @@
 # 产出(..\output\windows\):
 #   VelaShell-<版本>-win-x64-setup.exe     离线安装包,带完整程序
 #   VelaShell-<版本>-win-arm64-setup.exe   离线安装包,带完整程序
-#   VelaShell-online-setup.exe             在线安装器,x64/ARM64 通用,运行时下载对应架构的最新版
+#   VelaShell-<版本>-online-setup.exe      在线安装器,x64/ARM64 通用,运行时下载这一版对应架构的便携包
+#
+# 版本号:-FromZip 时取自文件名(几个包必须是同一版本),否则取 -Version,再否则取 VelaShell 仓库
+#   Directory.Build.props 的 <Version>。在线安装器还要 Release 标签(-Tag),默认等于版本号;
+#   标签带 v 前缀时(如 v1.2.3)用 -Tag 给出。
 #
 # 编译器:不需要手工安装 Inno Setup。脚本查询 GitHub 上 jrsoftware/issrc 的最新 Release,
 #   按本机架构选版本(64 位系统含 ARM64 用 x64 版,32 位系统用 x86 版),核对 GitHub 给出的 sha256
@@ -21,7 +25,7 @@
 #
 # 用法(在 PowerShell 7 提示符下直接运行;经 pwsh -File 调用时数组参数传不进来):
 #   .\build-velashell.ps1                                     # 两个离线包 + 在线安装器
-#   .\build-velashell.ps1 -Kind online                        # 只出在线安装器
+#   .\build-velashell.ps1 -Kind online -Version 1.9.5         # 只出 1.9.5 的在线安装器
 #   .\build-velashell.ps1 -Kind offline -Arch arm64 -Version 1.2.3 -StrongNameKey D:\keys\VelaShell.snk
 #   .\build-velashell.ps1 -Kind offline -FromZip D:\dl\VelaShell-1.9.5-win-x64.zip, D:\dl\VelaShell-1.9.5-win-arm64.zip
 param(
@@ -32,6 +36,8 @@ param(
     [string[]]$Arch = @('x64', 'arm64'),
 
     [string]$Version,
+
+    [string]$Tag,
 
     [string]$VelaShellRoot = (Join-Path $PSScriptRoot '..\VelaShell'),
 
@@ -152,6 +158,38 @@ function Reset-Payload([string]$a) {
 }
 
 # ---------------------------------------------------------------------------
+# 版本号与标签:在下载编译器之前就定下来,参数不对尽早失败
+# ---------------------------------------------------------------------------
+$zipEntries = @()
+foreach ($zip in $FromZip) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($zip)
+    if ($name -cnotmatch '^VelaShell-(?<ver>.+)-win-(?<arch>x64|arm64)$') {
+        throw "文件名应形如 VelaShell-1.2.3-win-x64.zip: $zip"
+    }
+    # 先存下来:下一次 -match / -notmatch 会覆盖 $Matches
+    $entry = [pscustomobject]@{ Path = $zip; Version = $Matches.ver; Arch = $Matches.arch }
+    if ($entry.Version -cnotmatch $versionPattern) { throw "文件名里的版本号不合法: $zip" }
+    $zipEntries += $entry
+}
+if ($zipEntries) {
+    $zipVersions = @($zipEntries.Version | Sort-Object -Unique)
+    if ($zipVersions.Count -gt 1) { throw "-FromZip 的几个包版本不一致: $($zipVersions -join ', ')" }
+    if ($Version -and ($Version -creplace '^v', '') -cne $zipVersions[0]) {
+        throw "-Version $Version 与压缩包的版本 $($zipVersions[0]) 不一致"
+    }
+    $Version = $zipVersions[0]
+}
+if (-not $Version) {
+    $props = Join-Path $VelaShellRoot 'Directory.Build.props'
+    if (-not (Test-Path $props)) { throw "未找到 $props,请用 -Version 指定版本号" }
+    [xml]$propsXml = Get-Content $props
+    $Version = ($propsXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+    if (-not $Version) { throw '未能从 Directory.Build.props 读到 <Version>,请用 -Version 指定' }
+}
+$Version = $Version -creplace '^v', ''
+if ($Version -cnotmatch $versionPattern) { throw "版本号不合法: $Version(形如 1.2.3 或 1.2.3-beta.1,不能带 +构建元数据)" }
+if (-not $Tag) { $Tag = $Version }
+if ($Tag -cne $Version -and $Tag -cne "v$Version") { throw "标签 $Tag 与版本号 $Version 对不上(应为 $Version 或 v$Version)" }
 
 New-Item -ItemType Directory -Force $filesRoot | Out-Null
 $icon = Join-Path $VelaShellRoot 'src\VelaShell\Assets\velashell.ico'
@@ -165,34 +203,19 @@ $iscc = Get-InnoSetup
 Write-Host "== 编译器 $iscc" -ForegroundColor Cyan
 
 if ($Kind -contains 'offline') {
-    if ($FromZip) {
-        foreach ($zip in $FromZip) {
-            $name = [IO.Path]::GetFileNameWithoutExtension($zip)
-            if ($name -cnotmatch '^VelaShell-(?<ver>.+)-win-(?<arch>x64|arm64)$') {
-                throw "文件名应形如 VelaShell-1.2.3-win-x64.zip: $zip"
-            }
-            $ver = $Matches.ver
-            $a = $Matches.arch
-            if ($ver -cnotmatch $versionPattern) { throw "文件名里的版本号不合法: $zip" }
-            $dir = Reset-Payload $a
-            Write-Host "-- 解包 $zip" -ForegroundColor Yellow
-            Expand-Archive -Path $zip -DestinationPath $dir -Force
-            if (-not (Test-Path (Join-Path $dir 'VelaShell.exe'))) { throw "压缩包里没有 VelaShell.exe: $zip" }
-            Write-Host "-- 编译离线安装包 $ver (win-$a)" -ForegroundColor Yellow
-            Invoke-Iscc $iscc 'velashell.iss' @{ APPVERSION = $ver; APPARCH = $a }
+    if ($zipEntries) {
+        foreach ($entry in $zipEntries) {
+            $dir = Reset-Payload $entry.Arch
+            Write-Host "-- 解包 $($entry.Path)" -ForegroundColor Yellow
+            Expand-Archive -Path $entry.Path -DestinationPath $dir -Force
+            if (-not (Test-Path (Join-Path $dir 'VelaShell.exe'))) { throw "压缩包里没有 VelaShell.exe: $($entry.Path)" }
+            Write-Host "-- 编译离线安装包 $Version (win-$($entry.Arch))" -ForegroundColor Yellow
+            Invoke-Iscc $iscc 'velashell.iss' @{ APPVERSION = $Version; APPARCH = $entry.Arch }
         }
     } else {
         $VelaShellRoot = (Resolve-Path $VelaShellRoot).Path
         $project = Join-Path $VelaShellRoot 'src\VelaShell\VelaShell.csproj'
         if (-not (Test-Path $project)) { throw "未找到 VelaShell 项目: $project" }
-
-        if (-not $Version) {
-            [xml]$props = Get-Content (Join-Path $VelaShellRoot 'Directory.Build.props')
-            $Version = ($props.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
-            if (-not $Version) { throw '未能从 Directory.Build.props 读到 <Version>,请用 -Version 指定' }
-        }
-        $Version = $Version -creplace '^v', ''
-        if ($Version -cnotmatch $versionPattern) { throw "版本号不合法: $Version(形如 1.2.3 或 1.2.3-beta.1,不能带 +构建元数据)" }
 
         $snk = Join-Path $VelaShellRoot 'src\VelaShell.snk'
         $copiedSnk = $false
@@ -223,8 +246,8 @@ if ($Kind -contains 'offline') {
 }
 
 if ($Kind -contains 'online') {
-    Write-Host '-- 编译在线安装器' -ForegroundColor Yellow
-    Invoke-Iscc $iscc 'velashell-online.iss'
+    Write-Host "-- 编译在线安装器 $Version(标签 $Tag)" -ForegroundColor Yellow
+    Invoke-Iscc $iscc 'velashell-online.iss' @{ APPVERSION = $Version; APPTAG = $Tag }
 }
 
 Write-Host "安装包已输出到 $((Resolve-Path $outputDir).Path)" -ForegroundColor Green

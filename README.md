@@ -10,9 +10,11 @@
 |---|---|
 | `VelaShell-<版本>-win-x64-setup.exe` | 离线安装包,带完整程序,不需要联网 |
 | `VelaShell-<版本>-win-arm64-setup.exe` | 离线安装包(ARM64) |
-| `VelaShell-online-setup.exe` | 在线安装器,几 MB,x64 / ARM64 通用 |
+| `VelaShell-<版本>-online-setup.exe` | 在线安装器,几 MB,x64 / ARM64 通用 |
 
-在线安装器按本机原生架构选择 `win-arm64` 或 `win-x64`,读取 GitHub Release 上的 `latest.json`(应用内自更新用的同一份清单),下载对应架构的最新便携包,按清单里的 sha256 校验后解压安装。安装器本身不随版本变化,发新版不需要重新编译。
+在线安装器按本机原生架构选择 `win-arm64` 或 `win-x64`,读取**它对应那一版** Release 上的 `latest.json`(应用内自更新用的同一份清单),核对清单里的版本号与标签和安装器一致后,下载对应架构的便携包,按清单里的 sha256 校验后解压安装。`VelaShell-1.9.5-online-setup.exe` 什么时候运行装的都是 1.9.5,文件名与装上的版本始终一致。
+
+版本号在 `-FromZip` 时取自文件名,否则取 `-Version`,再否则取 VelaShell 仓库 `Directory.Build.props` 的 `<Version>`。在线安装器还需要 Release 标签,默认等于版本号;标签带 `v` 前缀时用 `-Tag v1.2.3` 给出。
 
 ## 构建
 
@@ -22,8 +24,8 @@
 # 两个离线包 + 在线安装器,程序文件取自 Release 上的便携包(不需要 .NET SDK)
 .\build-velashell.ps1 -FromZip D:\dl\VelaShell-1.9.5-win-x64.zip, D:\dl\VelaShell-1.9.5-win-arm64.zip
 
-# 只出在线安装器
-.\build-velashell.ps1 -Kind online
+# 只出 1.9.5 的在线安装器
+.\build-velashell.ps1 -Kind online -Version 1.9.5
 
 # 本机 dotnet publish 后打包(VelaShell 仓库默认在 ..\VelaShell)
 .\build-velashell.ps1 -Version 1.2.3 -StrongNameKey D:\keys\VelaShell.snk
@@ -31,7 +33,7 @@
 
 本机发布与 CI 用同一条 `dotnet publish` 命令(self-contained、不出 pdb)。Release 配置需要强名称密钥 `VelaShell\src\VelaShell.snk`;本机没有时用 `-StrongNameKey` 指定,脚本会临时复制过去、结束后删除。
 
-发版时由 VelaShell 主仓库的 `.github/workflows/release.yml` 自动调用:Windows 任务打完便携包后检出本仓库(默认 `main`,可用仓库变量 `VELASHELL_INSTALLER_REF` 换成标签或提交),以 `-FromZip` 打出三个安装包并随便携包一起挂到 Release。所以推到 `main` 的改动会直接用于下一次发版。设置了环境变量 `GITHUB_TOKEN` 时,查询 Inno Setup 最新版会带上它,避免 runner 共用 IP 撞上匿名 API 的频率限制。
+发版时由 VelaShell 主仓库的 `.github/workflows/release.yml` 自动调用:Windows 任务打完便携包后检出本仓库(默认 `main`,可用仓库变量 `VELASHELL_INSTALLER_REF` 换成标签或提交),以 `-FromZip` 和 `-Tag <Release 标签>` 打出三个安装包并随便携包一起挂到 Release。所以推到 `main` 的改动会直接用于下一次发版。设置了环境变量 `GITHUB_TOKEN` 时,查询 Inno Setup 最新版会带上它,避免 runner 共用 IP 撞上匿名 API 的频率限制。
 
 请在 PowerShell 提示符下直接运行脚本;经 `pwsh -File` 调用时,`-FromZip` 这类数组参数传不进来。
 
@@ -43,7 +45,7 @@
 - 因为卸载会删除整个安装目录,不允许安装到磁盘根目录,也不允许安装到别的软件的非空目录。
 - 界面语言(英、简中、繁中、日、韩)跟随系统。
 
-在线安装器额外支持 `/RELEASEBASE=<地址>`,用来换成镜像站或内网文件服务器,要求路径结构与 GitHub Release 一致:`<根>/latest/download/latest.json` 与 `<根>/download/<标签>/<文件名>`。Inno Setup 的标准参数(`/SILENT`、`/VERYSILENT`、`/DIR=`、`/TASKS=`、`/LOG=` 等)都可以用。
+在线安装器额外支持 `/RELEASEBASE=<地址>`,用来换成镜像站或内网文件服务器,要求路径结构与 GitHub Release 一致:`<根>/download/<标签>/latest.json` 与 `<根>/download/<标签>/<文件名>`。Inno Setup 的标准参数(`/SILENT`、`/VERYSILENT`、`/DIR=`、`/TASKS=`、`/LOG=` 等)都可以用。
 
 ## 文件
 
