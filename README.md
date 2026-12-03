@@ -31,6 +31,8 @@
 
 本机发布与 CI 用同一条 `dotnet publish` 命令(self-contained、不出 pdb)。Release 配置需要强名称密钥 `VelaShell\src\VelaShell.snk`;本机没有时用 `-StrongNameKey` 指定,脚本会临时复制过去、结束后删除。
 
+发版时由 VelaShell 主仓库的 `.github/workflows/release.yml` 自动调用:Windows 任务打完便携包后检出本仓库(默认 `main`,可用仓库变量 `VELASHELL_INSTALLER_REF` 换成标签或提交),以 `-FromZip` 打出三个安装包并随便携包一起挂到 Release。所以推到 `main` 的改动会直接用于下一次发版。设置了环境变量 `GITHUB_TOKEN` 时,查询 Inno Setup 最新版会带上它,避免 runner 共用 IP 撞上匿名 API 的频率限制。
+
 请在 PowerShell 提示符下直接运行脚本;经 `pwsh -File` 调用时,`-FromZip` 这类数组参数传不进来。
 
 ## 安装行为

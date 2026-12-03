@@ -74,9 +74,13 @@ function Get-InnoSetup {
         return (Resolve-Path $IsccPath).Path
     }
 
+    # GitHub Actions 的 runner 共用出口 IP,匿名 API 每小时 60 次的额度可能被别人用光;
+    # 有 GITHUB_TOKEN(CI 里传 github.token)就带上,额度按令牌算。令牌只发给 api.github.com。
+    $headers = @{ 'User-Agent' = 'velashell-installer-build'; 'Accept' = 'application/vnd.github+json' }
+    if ($env:GITHUB_TOKEN) { $headers['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
     try {
         $release = Invoke-RestMethod 'https://api.github.com/repos/jrsoftware/issrc/releases/latest' `
-            -Headers @{ 'User-Agent' = 'velashell-installer-build'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 30
+            -Headers $headers -TimeoutSec 30
     } catch {
         $cached = Get-CachedInnoSetup
         if ($cached) {
