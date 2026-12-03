@@ -1,0 +1,11 @@
+# 构建脚本自动下载的 Inno Setup(.tools\innosetup-<版本>\)
+.tools/
+
+# 打包前铺进来的程序文件与图标(dotnet publish 输出或便携包解压结果)
+files/
+
+# 安装包输出在仓库外的 ..\output\windows;以防有人把 OutputDir 改到仓库里
+output/
+*.exe
+
+*.log
